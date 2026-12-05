@@ -43,6 +43,11 @@ MODELS_DIR = Path("models")
 TUNING_LOG_PATH = RESULTS_DIR / "tuning_log.csv"
 BEST_PARAMS_PATH = RESULTS_DIR / "best_params.json"
 TRAINING_LOG_PATH = RESULTS_DIR / "training_log.md"
+METRICS_PATH = RESULTS_DIR / "metrics.csv"
+METRICS_BY_POSITION_PATH = RESULTS_DIR / "metrics_by_position.csv"
+SELECTION_METRICS_PATH = RESULTS_DIR / "selection_metrics.csv"
+SELECTION_PER_GW_PATH = RESULTS_DIR / "selection_per_gw.csv"
+FIGURES_DIR = RESULTS_DIR / "figures"
 
 # Files downloaded for each season, relative to data/<season>/.
 SEASON_FILES = {
