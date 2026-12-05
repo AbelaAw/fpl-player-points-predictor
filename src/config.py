@@ -39,6 +39,10 @@ MODEL_TABLE_PATH = PROCESSED_DIR / "model_table.csv"
 MANIFEST_PATH = RAW_DIR / "MANIFEST.json"
 AUDIT_PATH = RESULTS_DIR / "data_audit.md"
 FEATURE_REPORT_PATH = RESULTS_DIR / "feature_report.md"
+MODELS_DIR = Path("models")
+TUNING_LOG_PATH = RESULTS_DIR / "tuning_log.csv"
+BEST_PARAMS_PATH = RESULTS_DIR / "best_params.json"
+TRAINING_LOG_PATH = RESULTS_DIR / "training_log.md"
 
 # Files downloaded for each season, relative to data/<season>/.
 SEASON_FILES = {

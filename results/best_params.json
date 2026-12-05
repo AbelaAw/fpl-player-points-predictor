@@ -1,0 +1,53 @@
+{
+  "generated_at": "2026-12-05T19:50:21+00:00",
+  "seed": 42,
+  "selection_metric": "validation_mae",
+  "train_rows": 53699,
+  "val_rows": 26919,
+  "refit_rows": 80618,
+  "test_rows_excluded": 29338,
+  "models": {
+    "baseline": {
+      "best_params": {},
+      "val_mae": 1.0906902044154476,
+      "refit_on": "train+val",
+      "refit_seconds": 0.016609299986157566,
+      "artifact": "models/baseline.joblib"
+    },
+    "linear": {
+      "best_params": {},
+      "val_mae": 1.0902049020385725,
+      "refit_on": "train+val",
+      "refit_seconds": 0.32611660001566634,
+      "artifact": "models/linear.joblib"
+    },
+    "tree": {
+      "best_params": {
+        "max_depth": 6
+      },
+      "val_mae": 1.0212618974333187,
+      "refit_on": "train+val",
+      "refit_seconds": 0.5604391999659128,
+      "artifact": "models/tree.joblib"
+    },
+    "forest": {
+      "best_params": {
+        "max_depth": 8
+      },
+      "val_mae": 1.0182838129461194,
+      "refit_on": "train+val",
+      "refit_seconds": 21.188970499963034,
+      "artifact": "models/forest.joblib"
+    },
+    "hgb": {
+      "best_params": {
+        "learning_rate": 0.05,
+        "max_depth": 4
+      },
+      "val_mae": 0.9981484120179617,
+      "refit_on": "train+val",
+      "refit_seconds": 2.427416400052607,
+      "artifact": "models/hgb.joblib"
+    }
+  }
+}
