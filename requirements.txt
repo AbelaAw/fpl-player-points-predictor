@@ -1,0 +1,9 @@
+# Top-level dependencies (unpinned for setup; exact pins are recorded in Phase 8)
+pandas
+numpy
+scikit-learn
+matplotlib
+streamlit
+joblib
+pytest
+requests

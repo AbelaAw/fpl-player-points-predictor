@@ -1,0 +1,21 @@
+# Python virtual environment and caches
+.venv/
+__pycache__/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Generated data (raw data is downloaded, processed data is rebuilt by code)
+data/raw/
+data/processed/
+
+# Trained model artifacts (rebuilt by train_models.py)
+models/
+*.joblib
+
+# Secrets and local configuration
+.env
+.streamlit/secrets.toml
+
+# Logs and Windows metadata
+*.log
+Thumbs.db
