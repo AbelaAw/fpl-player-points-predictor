@@ -35,8 +35,10 @@ PROCESSED_DIR = DATA_DIR / "processed"
 RESULTS_DIR = Path("results")
 
 PLAYER_GW_PATH = PROCESSED_DIR / "player_gw.csv"
+MODEL_TABLE_PATH = PROCESSED_DIR / "model_table.csv"
 MANIFEST_PATH = RAW_DIR / "MANIFEST.json"
 AUDIT_PATH = RESULTS_DIR / "data_audit.md"
+FEATURE_REPORT_PATH = RESULTS_DIR / "feature_report.md"
 
 # Files downloaded for each season, relative to data/<season>/.
 SEASON_FILES = {
