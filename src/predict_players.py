@@ -97,6 +97,16 @@ def load_metrics(
     return pd.read_csv(path)
 
 
+def load_error_analysis(
+    path: Path | str = config.ERROR_ANALYSIS_PATH,
+) -> pd.DataFrame | None:
+    """Load the per-model absolute-error summary if it exists."""
+    path = Path(path)
+    if not path.exists():
+        return None
+    return pd.read_csv(path)
+
+
 def prospective_files(
     processed_dir: Path | str = config.PROCESSED_DIR,
 ) -> list[Path]:

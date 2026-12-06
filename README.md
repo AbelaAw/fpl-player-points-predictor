@@ -46,7 +46,7 @@ fpl-player-points-predictor/
     features.py              Leakage-safe features -> model_table.csv
     baseline.py              Recent-form baseline estimator
     train_models.py          Tune on validation, refit on train+val, save models
-    evaluate_models.py       Metrics, ranking metrics, figures
+    evaluate_models.py       Metrics, ranking metrics, error diagnostics, figures
     predict_players.py       Load models and rank players for one GW
   tests/                     pytest suite
   results/                   Committed metric tables and figures
@@ -311,6 +311,10 @@ test,unfiltered,oracle,38,12.913158,1.131412,,,9.044737,1.663227
 - Test R² is about **0.33**, so the models explain roughly one third of point
   variance. This is a noisy target; the result is useful for ranking, not for
   exact point forecasts.
+- The error tail explains the large individual misses: HGB's test median
+  absolute error is **0.27**, 84.8% of predictions are within 2 points, and
+  only 3.7% miss by more than 5 points, but those rare hauls can dominate a
+  single player's result (see `results/error_analysis.csv`).
 - The baseline is competitive on MAE but clearly worse on RMSE and R², and it
   is far behind the fitted models on the ranking metrics.
 - On the test eligible rule, top-10 mean actual points were **4.9105 for HGB**
@@ -324,6 +328,49 @@ test,unfiltered,oracle,38,12.913158,1.131412,,,9.044737,1.663227
   because their highest-ranked players already satisfy the eligibility rule;
   the random reference differs, which is why both rules are reported.
 
+### Error distribution and calibration
+
+MAE is a useful summary but hides the error tail. `results/error_analysis.csv`
+reports the absolute-error distribution for every model and split, and
+`results/figures/error_distribution.png` shows it graphically.
+
+For HGB on the 2025-26 test season:
+
+| Statistic | Value |
+|---|---|
+| Mean absolute error | 0.984 |
+| Median absolute error | 0.270 |
+| 90th percentile absolute error | 2.714 |
+| Within 1 point | 70.9% |
+| Within 2 points | 84.8% |
+| Within 3 points | 91.5% |
+| Errors greater than 5 points | 3.7% |
+
+Most predictions are close, but a small tail of rare hauls creates large
+individual misses. At the decile level the calibration curve tracks the y = x
+line closely, so the model is not systematically biased; the limitation is that
+a conditional-mean regressor predicts an average and cannot forecast a rare
+individual explosion. HGB's highest prediction decile averages about 3.94
+predicted points and 3.87 actual points, while the 99th percentile of actual
+test points is 11 and the maximum is 24. This is a documented limitation rather
+than a hidden failure.
+
+### Verbatim `results/error_analysis.csv`
+
+```csv
+model,split,n_rows,mean_AE,median_AE,p90_AE,p99_AE,max_AE,share_within_1,share_within_2,share_within_3,share_within_5,share_within_8
+baseline,val,26919,1.090653,0.333333,3.333333,8.666667,24.666667,0.729782,0.831383,0.887329,0.949812,0.988038
+linear,val,26919,1.077127,0.461744,2.710722,8.261787,22.237034,0.689179,0.84784,0.914633,0.962331,0.98919
+tree,val,26919,1.008296,0.388811,2.672979,8.227892,21.231017,0.710428,0.846651,0.91493,0.963446,0.989524
+forest,val,26919,0.985514,0.380968,2.635478,7.929429,20.689603,0.708979,0.851703,0.918273,0.964969,0.990193
+hgb,val,26919,0.983629,0.371263,2.632322,7.8712,20.730904,0.707976,0.853301,0.919128,0.965712,0.990527
+baseline,test,29338,1.074848,0.0,3.666667,8.666667,24.0,0.729191,0.824835,0.884723,0.951735,0.986741
+linear,test,29338,1.080505,0.448507,2.741444,8.512829,23.22248,0.688084,0.844093,0.914105,0.962131,0.987763
+tree,test,29338,0.997835,0.231017,2.737045,8.487333,23.540849,0.718283,0.840139,0.913287,0.961586,0.988104
+forest,test,29338,0.99214,0.269417,2.718716,8.280516,23.538733,0.707649,0.845627,0.914445,0.962847,0.98865
+hgb,test,29338,0.9842,0.269538,2.713502,8.315126,23.50118,0.709455,0.84774,0.915161,0.962949,0.988854
+```
+
 ### Figures
 
 ![Test predictions versus actual points for the lowest-MAE model](results/figures/predicted_vs_actual.png)
@@ -333,6 +380,8 @@ test,unfiltered,oracle,38,12.913158,1.131412,,,9.044737,1.663227
 ![Eligible top-10 actual points per test Gameweek: models versus oracle](results/figures/top10_points_per_gw.png)
 
 ![Test MAE by position](results/figures/error_by_position.png)
+
+![Test absolute-error distribution for all models and calibration for the best model](results/figures/error_distribution.png)
 
 ## Streamlit app
 
@@ -346,8 +395,9 @@ Default mode is **historical backtest**, with a permanent banner:
 "Historical backtest — actual points are known and shown only for evaluation".
 The sidebar controls season, Gameweek, model, positions, price range and
 top-N. The main page shows a ranked table, predicted-vs-actual bars, headline
-test metrics and a player-detail panel with recent points/minutes charts.
-Actual points are shown only in backtest mode.
+test metrics, an error-distribution/calibration expander, and a player-detail
+panel with recent points/minutes charts. Actual points are shown only in
+backtest mode.
 
 Prospective mode appears only if a `data/processed/prospective_*.csv` file
 exists. No such file is committed, so the app shows an unavailable message and
@@ -365,16 +415,18 @@ pytest -q
 
 The suite covers data preparation and Double Gameweek aggregation, leakage-safe
 features, the baseline fallback, model training guards against test leakage,
-hand-computed metric values, ranking/filter edge cases, missing model files,
-config chronology, evaluation reproducibility, and a Streamlit `AppTest` smoke
-test. Data-dependent tests skip automatically if the generated artifacts are
-absent.
+hand-computed metric and error-summary values, calibration helpers,
+ranking/filter edge cases, missing model files, config chronology, evaluation
+reproducibility, and a Streamlit `AppTest` smoke test. Data-dependent tests skip
+automatically if the generated artifacts are absent.
 
 ## Limitations
 
 - **Noisy target:** FPL points depend on rare events (goals, assists, bonus,
-  clean sheets, cards). Low R² is expected; MAE near 1 point still leaves large
-  individual errors.
+  clean sheets, cards). Low R² is expected. HGB's test median absolute error is
+  0.27 and 84.8% of predictions are within 2 points, but 3.7% miss by more than
+  5 points; see `results/error_analysis.csv` and
+  `results/figures/error_distribution.png`.
 - **No injury, suspension, rotation or lineup news:** a player may be injured or
   benched after the features are built.
 - **2025-26 defensive-contribution rule change:** defenders and midfielders can
@@ -418,15 +470,17 @@ replace this list with image links if desired.
    (2025-26, GW 10, MID, £6–9m) and ranked table.
 2. `02-player-detail.png` — a selected player's detail panel with predicted vs
    actual points and the last-10-GW points/minutes charts.
-3. `03-metrics-and-figures.png` — the headline test-metrics expander together
-   with `results/figures/model_comparison.png` or the README results section.
+3. `03-metrics-and-figures.png` — the headline test-metrics expander, the
+   error-distribution/calibration expander, and `results/figures/model_comparison.png`
+   (or the README results section).
 
 ## Reproducibility notes
 
 - Random seed: `42`.
 - Data snapshot: pinned commit `7ca01d3821a68ced454cd1f2195be40ed697629b`.
 - The evaluation script produces byte-identical CSV and figure outputs on
-  repeated runs; this is covered by a test.
+  repeated runs, including `results/error_analysis.csv` and
+  `results/figures/error_distribution.png`; this is covered by a test.
 - Top-level dependency versions are pinned in `requirements.txt` from the
   environment that actually ran the pipeline.
 - Raw data, processed data and model artifacts are git-ignored; the committed

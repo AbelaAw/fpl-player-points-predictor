@@ -8,6 +8,8 @@ import pytest
 
 from src import config
 from src.evaluate_models import (
+    calibration_curve,
+    error_summary,
     evaluate_all,
     gameweek_groups,
     mean_actual_of_top_k,
@@ -30,6 +32,34 @@ def test_regression_metrics_match_hand_computed_values():
     assert metrics["RMSE"] == pytest.approx(np.sqrt(0.375))
     # SS_res = 1.5, SS_tot = 29.1875, R2 = 1 - 1.5 / 29.1875
     assert metrics["R2"] == pytest.approx(0.9486081370449679)
+
+
+def test_error_summary_matches_hand_computed_values():
+    # Absolute errors are 0, 0.5, 2 and 3.5.
+    y_true = np.array([1.0, 1.0, 1.0, 1.0])
+    y_pred = np.array([1.0, 0.5, -1.0, -2.5])
+
+    summary = error_summary(y_true, y_pred)
+
+    assert summary["n_rows"] == 4
+    assert summary["mean_AE"] == pytest.approx(1.5)
+    assert summary["median_AE"] == pytest.approx(1.25)
+    assert summary["share_within_1"] == pytest.approx(0.5)
+    assert summary["share_within_2"] == pytest.approx(0.75)
+    assert summary["share_within_3"] == pytest.approx(0.75)
+    assert summary["share_within_5"] == pytest.approx(1.0)
+
+
+def test_calibration_curve_handles_constant_predictions():
+    y_true = np.array([0.0, 1.0, 2.0, 3.0])
+    y_pred = np.full(4, 1.5)
+
+    curve = calibration_curve(y_true, y_pred, n_bins=5)
+
+    assert len(curve) == 1
+    assert curve["mean_predicted"].iloc[0] == pytest.approx(1.5)
+    assert curve["mean_actual"].iloc[0] == pytest.approx(1.5)
+    assert int(curve["n_rows"].iloc[0]) == 4
 
 
 def test_top_10_function_on_a_synthetic_gameweek():
@@ -136,12 +166,14 @@ def test_evaluate_all_writes_byte_identical_files_on_two_runs(tmp_path):
     assert {path.name for path in first_files} >= {
         "metrics.csv",
         "metrics_by_position.csv",
+        "error_analysis.csv",
         "selection_metrics.csv",
         "selection_per_gw.csv",
         "predicted_vs_actual.png",
         "model_comparison.png",
         "top10_points_per_gw.png",
         "error_by_position.png",
+        "error_distribution.png",
     }
     for relative_path in first_files:
         assert (runs[0] / relative_path).read_bytes() == (

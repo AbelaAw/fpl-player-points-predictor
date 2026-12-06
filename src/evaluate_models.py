@@ -36,6 +36,8 @@ REFERENCE_STRATEGIES = ["random", "oracle"]
 SELECTION_STRATEGIES = MODEL_NAMES + REFERENCE_STRATEGIES
 TOP_K = 10
 PREDICTION_PREFIX = "pred_"
+ERROR_THRESHOLDS = (1, 2, 3, 5, 8)
+CALIBRATION_BINS = 10
 
 MODEL_COLORS = {
     "baseline": "#222222",
@@ -107,6 +109,78 @@ def regression_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> dict[str, floa
         "RMSE": float(np.sqrt(mean_squared_error(y_true, y_pred))),
         "R2": float(r2_score(y_true, y_pred)),
     }
+
+
+def error_summary(y_true: np.ndarray, y_pred: np.ndarray) -> dict[str, float]:
+    """Summarise the absolute-error distribution for one model and split."""
+    y_true = np.asarray(y_true, dtype=float)
+    y_pred = np.asarray(y_pred, dtype=float)
+    absolute_error = np.abs(y_true - y_pred)
+    summary = {
+        "n_rows": int(absolute_error.size),
+        "mean_AE": float(absolute_error.mean()),
+        "median_AE": float(np.median(absolute_error)),
+        "p90_AE": float(np.percentile(absolute_error, 90)),
+        "p99_AE": float(np.percentile(absolute_error, 99)),
+        "max_AE": float(absolute_error.max()),
+    }
+    for threshold in ERROR_THRESHOLDS:
+        summary[f"share_within_{threshold}"] = float(
+            (absolute_error <= threshold).mean()
+        )
+    return summary
+
+
+def compute_error_analysis(
+    predictions_by_split: dict[str, pd.DataFrame],
+) -> pd.DataFrame:
+    """Absolute-error distribution and calibration-tail shares per model/split."""
+    rows = []
+    for split in EVAL_SPLITS:
+        frame = predictions_by_split[split]
+        for model_name in MODEL_NAMES:
+            summary = error_summary(
+                frame[TARGET_COLUMN],
+                frame[f"{PREDICTION_PREFIX}{model_name}"],
+            )
+            rows.append({"model": model_name, "split": split, **summary})
+
+    analysis = pd.DataFrame(rows)
+    split_order = {split: index for index, split in enumerate(EVAL_SPLITS)}
+    model_order = {model: index for index, model in enumerate(MODEL_NAMES)}
+    analysis = analysis.assign(
+        _split=analysis["split"].map(split_order),
+        _model=analysis["model"].map(model_order),
+    ).sort_values(["_split", "_model"], kind="mergesort")
+    analysis = analysis.drop(columns=["_split", "_model"]).reset_index(drop=True)
+
+    share_columns = [
+        f"share_within_{threshold}" for threshold in ERROR_THRESHOLDS
+    ]
+    value_columns = [
+        "mean_AE",
+        "median_AE",
+        "p90_AE",
+        "p99_AE",
+        "max_AE",
+        *share_columns,
+    ]
+    for column in value_columns:
+        analysis[column] = analysis[column].round(6)
+
+    return analysis[
+        [
+            "model",
+            "split",
+            "n_rows",
+            "mean_AE",
+            "median_AE",
+            "p90_AE",
+            "p99_AE",
+            "max_AE",
+            *share_columns,
+        ]
+    ]
 
 
 def compute_regression_metrics(
@@ -643,6 +717,161 @@ def plot_error_by_position(metrics_by_position: pd.DataFrame, path: Path) -> Non
     _save_figure(figure, path)
 
 
+def calibration_curve(
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+    n_bins: int = CALIBRATION_BINS,
+) -> pd.DataFrame:
+    """Mean actual vs mean predicted by prediction-quantile bin."""
+    frame = pd.DataFrame(
+        {
+            "actual": np.asarray(y_true, dtype=float),
+            "predicted": np.asarray(y_pred, dtype=float),
+        }
+    )
+    edges = (
+        frame["predicted"]
+        .quantile(np.linspace(0.0, 1.0, n_bins + 1))
+        .drop_duplicates()
+        .to_numpy()
+    )
+    if edges.size < 2:
+        frame["bin"] = 0
+    else:
+        frame["bin"] = pd.cut(
+            frame["predicted"], bins=edges, include_lowest=True
+        )
+    curve = (
+        frame.groupby("bin", observed=True)
+        .agg(
+            mean_predicted=("predicted", "mean"),
+            mean_actual=("actual", "mean"),
+            n_rows=("actual", "size"),
+        )
+        .reset_index(drop=True)
+    )
+    return curve
+
+
+def plot_error_diagnostics(
+    test_frame: pd.DataFrame, best_model: str, path: Path
+) -> None:
+    """Absolute-error ECDF for every model and calibration for the best model."""
+    actual = test_frame[TARGET_COLUMN].to_numpy(dtype=float)
+    figure, axes = plt.subplots(1, 2, figsize=(13, 5.2))
+
+    for model_name in MODEL_NAMES:
+        predicted = test_frame[
+            f"{PREDICTION_PREFIX}{model_name}"
+        ].to_numpy(dtype=float)
+        absolute_error = np.sort(np.abs(actual - predicted))
+        share = np.arange(1, absolute_error.size + 1) / absolute_error.size
+        axes[0].plot(
+            absolute_error,
+            share,
+            color=MODEL_COLORS[model_name],
+            linewidth=1.6,
+            label=model_name,
+        )
+    for threshold in (1, 2, 3):
+        axes[0].axvline(
+            threshold, color="#888888", linestyle=":", linewidth=1.0
+        )
+    axes[0].set_xlim(0, 8)
+    axes[0].set_ylim(0.4, 1.01)
+    axes[0].set_xlabel("Absolute error (points)")
+    axes[0].set_ylabel("Share of test player-Gameweeks with error \u2264 x")
+    axes[0].set_title("Absolute-error cumulative distribution")
+    axes[0].grid(alpha=0.2)
+    axes[0].legend(fontsize=8)
+
+    best_predicted = test_frame[
+        f"{PREDICTION_PREFIX}{best_model}"
+    ].to_numpy(dtype=float)
+    summary = error_summary(actual, best_predicted)
+    annotation = (
+        f"{best_model} on test:\n"
+        f"median |error|: {summary['median_AE']:.2f}\n"
+        f"within 1 pt: {summary['share_within_1'] * 100:.1f}%\n"
+        f"within 2 pts: {summary['share_within_2'] * 100:.1f}%\n"
+        f"within 3 pts: {summary['share_within_3'] * 100:.1f}%\n"
+        f"errors > 5 pts: {(1 - summary['share_within_5']) * 100:.1f}%"
+    )
+    axes[0].text(
+        0.97,
+        0.05,
+        annotation,
+        transform=axes[0].transAxes,
+        ha="right",
+        va="bottom",
+        fontsize=8,
+        bbox={
+            "boxstyle": "round,pad=0.35",
+            "facecolor": "white",
+            "edgecolor": "#cccccc",
+            "alpha": 0.9,
+        },
+    )
+
+    curve = calibration_curve(actual, best_predicted)
+    high = float(
+        max(
+            np.percentile(actual, 99),
+            np.percentile(best_predicted, 99),
+            5.0,
+        )
+    )
+    axes[1].plot(
+        [0.0, high],
+        [0.0, high],
+        color="#444444",
+        linestyle="--",
+        linewidth=1.2,
+        label="perfect calibration",
+    )
+    axes[1].plot(
+        curve["mean_predicted"],
+        curve["mean_actual"],
+        color=MODEL_COLORS.get(best_model, "#1f77b4"),
+        marker="o",
+        linewidth=1.8,
+        label=f"{best_model} deciles",
+    )
+    axes[1].set_xlim(0, high)
+    axes[1].set_ylim(0, high)
+    axes[1].set_xlabel("Mean predicted points (prediction decile)")
+    axes[1].set_ylabel("Mean actual points")
+    axes[1].set_title("Calibration of the best test model")
+    axes[1].grid(alpha=0.2)
+    axes[1].legend(fontsize=8)
+    axes[1].text(
+        0.03,
+        0.95,
+        "Decile means track y = x closely,\n"
+        "but the model predicts a conditional\n"
+        "mean; rare individual hauls\n"
+        "(e.g. 13 pts) remain large misses.",
+        transform=axes[1].transAxes,
+        ha="left",
+        va="top",
+        fontsize=8,
+        bbox={
+            "boxstyle": "round,pad=0.35",
+            "facecolor": "white",
+            "edgecolor": "#cccccc",
+            "alpha": 0.9,
+        },
+    )
+
+    figure.suptitle(
+        "Test error diagnostics \u2014 left: all models; "
+        f"right: best test model ({best_model}); descriptive only",
+        fontsize=11,
+    )
+    figure.tight_layout()
+    _save_figure(figure, path)
+
+
 def evaluate_all(
     model_table: pd.DataFrame,
     models: dict[str, object],
@@ -665,6 +894,7 @@ def evaluate_all(
     metrics, metrics_by_position = compute_regression_metrics(
         predictions_by_split
     )
+    error_analysis = compute_error_analysis(predictions_by_split)
 
     per_gw = pd.concat(
         [
@@ -679,6 +909,9 @@ def evaluate_all(
     metrics.to_csv(results_dir / config.METRICS_PATH.name, index=False)
     metrics_by_position.to_csv(
         results_dir / config.METRICS_BY_POSITION_PATH.name, index=False
+    )
+    error_analysis.to_csv(
+        results_dir / config.ERROR_ANALYSIS_PATH.name, index=False
     )
     selection_metrics.to_csv(
         results_dir / config.SELECTION_METRICS_PATH.name, index=False
@@ -700,10 +933,16 @@ def evaluate_all(
     plot_error_by_position(
         metrics_by_position, figures_dir / "error_by_position.png"
     )
+    plot_error_diagnostics(
+        predictions_by_split["test"],
+        str(best_model),
+        figures_dir / "error_distribution.png",
+    )
 
     return {
         "metrics": metrics,
         "metrics_by_position": metrics_by_position,
+        "error_analysis": error_analysis,
         "selection_metrics": selection_metrics,
         "selection_per_gw": per_gw,
         "best_model": best_model,
@@ -753,6 +992,27 @@ def main() -> None:
         ],
     )
 
+    error_analysis = result["error_analysis"]
+    test_errors = error_analysis[error_analysis["split"] == "test"].sort_values(
+        ["mean_AE", "model"], kind="mergesort"
+    )
+    _print_table(
+        "Test absolute-error distribution (descriptive only):",
+        test_errors[
+            [
+                "model",
+                "n_rows",
+                "mean_AE",
+                "median_AE",
+                "p90_AE",
+                "share_within_1",
+                "share_within_2",
+                "share_within_3",
+                "share_within_5",
+            ]
+        ],
+    )
+
     for rule in SELECTION_RULES:
         selected = selection_metrics[
             (selection_metrics["split"] == "test")
@@ -780,6 +1040,7 @@ def main() -> None:
     )
     print(f"Metrics: {config.METRICS_PATH.as_posix()}")
     print(f"Per-position metrics: {config.METRICS_BY_POSITION_PATH.as_posix()}")
+    print(f"Error distribution: {config.ERROR_ANALYSIS_PATH.as_posix()}")
     print(f"Selection metrics: {config.SELECTION_METRICS_PATH.as_posix()}")
     print(f"Per-GW selection: {config.SELECTION_PER_GW_PATH.as_posix()}")
     print(f"Figures: {config.FIGURES_DIR.as_posix()}/")

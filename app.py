@@ -20,6 +20,7 @@ from src.predict_players import (
     MODEL_NAMES,
     available_backtest_seasons,
     available_gameweeks,
+    load_error_analysis,
     load_metrics,
     load_model,
     load_model_table,
@@ -60,6 +61,11 @@ def cached_player_gw() -> pd.DataFrame:
 @st.cache_data(show_spinner=False)
 def cached_metrics() -> pd.DataFrame | None:
     return load_metrics()
+
+
+@st.cache_data(show_spinner=False)
+def cached_error_analysis() -> pd.DataFrame | None:
+    return load_error_analysis()
 
 
 def _price_bounds(player_gw: pd.DataFrame) -> tuple[float, float]:
@@ -165,6 +171,118 @@ def _show_bar_chart(ranked: pd.DataFrame) -> None:
     )
 
 
+def _show_error_diagnostics(
+    error_analysis: pd.DataFrame | None, selected_model: str
+) -> None:
+    """Surface the test absolute-error distribution and calibration figure."""
+    with st.expander(
+        "Why individual predictions can be far off — test error distribution"
+    ):
+        if error_analysis is None:
+            st.caption(
+                "Error diagnostics unavailable. "
+                "Run `python -m src.evaluate_models` to create "
+                "results/error_analysis.csv."
+            )
+            return
+
+        test = error_analysis[error_analysis["split"] == "test"].copy()
+        if test.empty:
+            st.caption("results/error_analysis.csv has no test rows yet.")
+            return
+
+        selected = test[test["model"] == selected_model]
+        if not selected.empty:
+            row = selected.iloc[0]
+            columns = st.columns(4)
+            columns[0].metric(
+                "Within 1 point",
+                f"{row['share_within_1'] * 100:.1f}%",
+                help="Share of test player-Gameweeks with |error| <= 1 point.",
+            )
+            columns[1].metric(
+                "Within 2 points",
+                f"{row['share_within_2'] * 100:.1f}%",
+                help="Share of test player-Gameweeks with |error| <= 2 points.",
+            )
+            columns[2].metric(
+                "Within 3 points",
+                f"{row['share_within_3'] * 100:.1f}%",
+                help="Share of test player-Gameweeks with |error| <= 3 points.",
+            )
+            columns[3].metric(
+                "Errors > 5 points",
+                f"{(1 - row['share_within_5']) * 100:.1f}%",
+                help="Rare hauls and blanks drive the largest misses.",
+            )
+
+        display = test.sort_values(
+            ["mean_AE", "model"], kind="mergesort"
+        )[
+            [
+                "model",
+                "n_rows",
+                "mean_AE",
+                "median_AE",
+                "p90_AE",
+                "share_within_1",
+                "share_within_2",
+                "share_within_3",
+                "share_within_5",
+            ]
+        ].rename(
+            columns={
+                "model": "Model",
+                "n_rows": "Rows",
+                "mean_AE": "Mean AE",
+                "median_AE": "Median AE",
+                "p90_AE": "P90 AE",
+                "share_within_1": "Within 1 pt",
+                "share_within_2": "Within 2 pts",
+                "share_within_3": "Within 3 pts",
+                "share_within_5": "Within 5 pts",
+            }
+        )
+        percentage_columns = (
+            "Within 1 pt",
+            "Within 2 pts",
+            "Within 3 pts",
+            "Within 5 pts",
+        )
+        for column in percentage_columns:
+            display[column] = display[column].map(
+                lambda value: f"{value * 100:.1f}%"
+            )
+        st.dataframe(display, hide_index=True, width="stretch")
+
+        figure_path = config.FIGURES_DIR / "error_distribution.png"
+        if figure_path.exists():
+            best_model = test.sort_values(
+                ["mean_AE", "model"], kind="mergesort"
+            ).iloc[0]["model"]
+            st.image(
+                str(figure_path),
+                caption=(
+                    "Left: share of test player-Gameweeks within an absolute "
+                    "error for every model. Right: calibration deciles for the "
+                    f"best test model ({best_model})."
+                ),
+            )
+        else:
+            st.caption(
+                "Run `python -m src.evaluate_models` to generate "
+                "results/figures/error_distribution.png."
+            )
+
+        st.caption(
+            "Most test predictions are close, but a small tail of rare hauls "
+            "produces large misses. The calibration panel compares decile means "
+            "with y = x: they track closely, so the model is not systematically "
+            "biased, but a conditional-mean model cannot forecast explosive "
+            "individual scores."
+        )
+
+
 def _show_player_detail(
     ranked: pd.DataFrame,
     season: str,
@@ -235,6 +353,7 @@ def main() -> None:
         st.stop()
 
     metrics = cached_metrics()
+    error_analysis = cached_error_analysis()
     seasons = available_backtest_seasons(table)
     if not seasons:
         st.error(
@@ -360,6 +479,8 @@ def main() -> None:
 
     st.subheader("Predicted vs actual")
     _show_bar_chart(ranked)
+
+    _show_error_diagnostics(error_analysis, model_name)
 
     st.divider()
     _show_player_detail(
